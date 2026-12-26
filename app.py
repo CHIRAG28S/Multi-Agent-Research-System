@@ -375,6 +375,7 @@ for key in (
     "results",
     "running",
     "done",
+    "active_topic",
     "pipeline_step",
     "cancelled",
     "active_run_id",
@@ -384,6 +385,8 @@ for key in (
     if key not in st.session_state:
         if key == "results":
             st.session_state[key] = {}
+        elif key == "active_topic":
+            st.session_state[key] = ""
         elif key == "pipeline_step":
             st.session_state[key] = "search"
         elif key == "active_run_id":
@@ -501,27 +504,27 @@ render_status_banner()
 col_input, col_spacer, col_pipeline = st.columns([5, 0.5, 4])
 
 with col_input:
-    topic = st.text_input(
-        "Research Topic",
-        placeholder="e.g. Quantum computing breakthroughs in 2026",
-        key="topic_input",
-        label_visibility="visible",
-        max_chars=2000,
-        disabled=st.session_state.running or cooldown_remaining > 0,
-    )
+    with st.form("research_form", clear_on_submit=False):
+        topic = st.text_input(
+            "Research Topic",
+            placeholder="e.g. Quantum computing breakthroughs in 2026",
+            key="topic_input",
+            label_visibility="visible",
+            max_chars=2000,
+            disabled=st.session_state.running or cooldown_remaining > 0,
+        )
+        topic_word_count = len(topic.split())
+        run_btn = st.form_submit_button(
+            "⚡  Run Research Pipeline",
+            use_container_width=True,
+            disabled=(
+                st.session_state.running
+                or cooldown_remaining > 0
+            ),
+        )
 
-    topic_word_count = len(topic.split())
     if topic_word_count > 100:
         st.error(f"Please limit your topic to 100 words. Current: {topic_word_count} words.")
-    run_btn = st.button(
-        "⚡  Run Research Pipeline",
-        use_container_width=True,
-        disabled=(
-            st.session_state.running
-            or topic_word_count > 100
-            or cooldown_remaining > 0
-        ),
-    )
 
     # Example chips
     st.markdown("""
@@ -591,6 +594,7 @@ if run_btn:
     elif topic_word_count > 100:
         st.error("Please limit your topic to 100 words.")
     else:
+        st.session_state.active_topic = topic.strip()
         st.session_state.results = {}
         st.session_state.running = True
         st.session_state.done = False
@@ -601,8 +605,16 @@ if run_btn:
         st.rerun()
 
 if st.session_state.running and not st.session_state.done:
+    topic_val = st.session_state.active_topic
+    if not topic_val:
+        st.session_state.running = False
+        st.session_state.active_run_id = None
+        st.session_state.error = (
+            "No research topic was submitted. Please enter a topic and try again."
+        )
+        st.rerun()
+
     results = dict(st.session_state.results)
-    topic_val = st.session_state.topic_input
     step = st.session_state.pipeline_step
     run_id = st.session_state.active_run_id
 
