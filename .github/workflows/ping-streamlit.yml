@@ -1,0 +1,105 @@
+name: Keep Streamlit app awake
+
+on:
+  schedule:
+    - cron: "17 */8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          npm install --prefix "$RUNNER_TEMP/playwright" playwright
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: Open app and wake it if sleeping
+        env:
+          APP_URL: https://researchmindapp.streamlit.app/
+          NODE_PATH: ${{ runner.temp }}/playwright/node_modules
+        run: |
+          node <<'NODE'
+          const { chromium } = require("playwright");
+
+          async function main() {
+            const browser = await chromium.launch({ headless: true });
+            try {
+              const page = await browser.newPage();
+              await page.goto(process.env.APP_URL, {
+                waitUntil: "domcontentloaded",
+                timeout: 60_000,
+              });
+
+              const host = new URL(process.env.APP_URL).hostname;
+              const findAppFrame = () =>
+                page.frames().find(
+                  (frame) =>
+                    frame !== page.mainFrame() && frame.url().includes(host),
+                ) || page.mainFrame();
+              const deadline = Date.now() + 60_000;
+              let appFound = false;
+
+              while (Date.now() < deadline) {
+                const candidate = findAppFrame();
+                const topicInput = candidate.getByRole("textbox", {
+                  name: "Research Topic",
+                });
+                const wakeButton = candidate.getByRole("button", {
+                  name: /Yes, get this app back up/i,
+                });
+
+                if (
+                  (await topicInput.isVisible()) ||
+                  (await wakeButton.isVisible())
+                ) {
+                  appFound = true;
+                  break;
+                }
+                await page.waitForTimeout(1_000);
+              }
+
+              if (!appFound) {
+                throw new Error("Could not find the app or its wake-up screen.");
+              }
+
+              const wakeButton = findAppFrame().getByRole("button", {
+                name: /Yes, get this app back up/i,
+              });
+              if (await wakeButton.isVisible()) {
+                console.log("App is sleeping; requesting wake-up.");
+                await wakeButton.click();
+              }
+
+              const readyDeadline = Date.now() + 180_000;
+              while (Date.now() < readyDeadline) {
+                if (
+                  await findAppFrame()
+                    .getByRole("textbox", { name: "Research Topic" })
+                    .isVisible()
+                ) {
+                  console.log("ResearchMind is ready.");
+                  return;
+                }
+                await page.waitForTimeout(1_000);
+              }
+              throw new Error("ResearchMind did not finish loading.");
+            } finally {
+              await browser.close();
+            }
+          }
+
+          main().catch((error) => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
